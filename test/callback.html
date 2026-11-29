@@ -219,8 +219,8 @@
 		params['url'] = window.location.href;
 		params['timestamp'] = new Date().toISOString();
 				
-        // 判断是否成功
-        var isSuccess = params.code && !params.error;
+        // 判断是否成功（OAuth 授权码 或 服务端登录回调 token）
+        var isSuccess = (params.code || params.token) && !params.error;
         const isError = params.error || false;
 
         // 更新UI状态
@@ -244,6 +244,27 @@
             
             try {
 			
+                // 方法0: 通过 Unity 内嵌 WebView 桥回传（WebWnd / iframe / Android / iOS / Desktop 全覆盖）
+                // shim 由原生层在 pageFinished 之后注入，这里轮询等待其就绪后再发送
+                var uwvTries = 0;
+                var uwvTimer = setInterval(function () {
+                    uwvTries++;
+                    if (window.UnityWebView && typeof window.UnityWebView.postMessage === 'function') {
+                        clearInterval(uwvTimer);
+                        try {
+                            window.UnityWebView.postMessage(params);
+                            console.log('✅ 已通过 UnityWebView 桥回传');
+                            serverStatusText.innerHTML += '✅ 已通过 UnityWebView 桥回传<br>';
+                            startAutoClose();
+                        } catch (e) {
+                            console.error('UnityWebView 桥回传失败:', e);
+                            serverStatusText.innerHTML += '❌ UnityWebView 桥回传失败<br>';
+                        }
+                    } else if (uwvTries > 50) {
+                        clearInterval(uwvTimer); // 最多等待 5 秒，非内嵌 WebView 场景属正常
+                    }
+                }, 100);
+
                 // 方法1: 通过postMessage通知父窗口（如果是通过window.open打开的）
                 if (window.opener && !window.opener.closed) {
                     try {
