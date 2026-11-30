@@ -74,6 +74,52 @@ body{
   body{padding:16px}
   .card{padding:28px 22px 22px}
 }
+
+/* ==================== 无框 / 对话框模式 (frameless) ====================
+   由 URL 参数 frameless=1（或 dialog=1）开启，与登录页同一套约定：
+   网页不再画整页渐变背景，只在透明画布上显示居中的 .card 对话框，
+   让 Unity 游戏画面从四周透出来。
+
+   默认（无参数）时下面所有规则都不生效，页面行为与原来完全一致。
+   只靠网页透明不够，还需要 WebView 覆盖层本身透明；这一侧由
+   CrossPlatformWebView 插件的 frameless 模式负责。
+   不做平台自动判断、不自动铺满、不写死尺寸；网页只按 URL 参数加 class，
+   卡片保持自己的自然尺寸，由脚本把 getBoundingClientRect() 上报给插件裁剪。 */
+html.uwv-frameless, html.uwv-frameless body {
+  background: transparent !important;
+  overflow: hidden !important;
+}
+html.uwv-frameless body { min-height: 0 !important; padding: 0 !important; }
+/* 透明对话框：.page 变成占满视口的居中布局盒，卡片自然尺寸居中。
+   注意 .page 原本没有 align-items，这里必须补 center，否则卡片会被
+   stretch 到 100vh 而失去自然高度。 */
+html.uwv-frameless-dialog .page {
+  min-height: 100vh !important;
+  align-items: center !important;
+  padding: 0 !important;
+}
+html.uwv-frameless-dialog .card {
+  max-height: calc(100vh - 8px);
+  overflow-y: auto;
+}
+/* 卡片自身滚动条在透明画布上很突兀，隐藏但保留可滚动。
+   回调页会展开「回调参数」或切换成功/失败状态，高度变化由 ResizeObserver
+   继续上报，窗口视口不动，只有裁剪区跟随。 */
+html.uwv-frameless-dialog .card::-webkit-scrollbar { display: none; }
+html.uwv-frameless-dialog .card { scrollbar-width: none; }
+
+/* frameless=fill：仅业务侧显式传入时生效，卡片铺满整个 WebView 视口。
+   适用于覆盖层本身无法透明的环境；此时由 WebWnd 把窗口调成对话框大小。 */
+html.uwv-frameless-fill .page { padding: 0 !important; }
+html.uwv-frameless-fill .card {
+  width: 100% !important;
+  max-width: none !important;
+  min-height: 100vh;
+  max-height: none !important;
+  border-radius: 0 !important;
+  border: 0 !important;
+  box-shadow: none !important;
+}
 </style>
 </head>
 <body>
@@ -138,6 +184,64 @@ body{
   params['type'] = 'OAUTH_CALLBACK';
   params['url'] = rawUrl;
   params['timestamp'] = new Date().toISOString();
+
+  // ==================== 无框 / 对话框模式（frameless）====================
+  // URL 参数（只影响展示，业务参数一个字节都不动）：
+  //   frameless=1      透明画布 + 只显示 .card 对话框；插件按网页上报的尺寸裁剪；
+  //   frameless=fill   仅业务侧显式传入时生效：卡片铺满视口（不裁剪）；
+  //   dialog=1 / dialog=fill 为等价别名。
+  // 不带参数时什么都不做，页面与原来完全一致。
+  // 登录页跳转过来时会把原始参数串（含 frameless=1）原样带到本页，所以这里
+  // 只需按同一参数切 class，不做平台判断、不自动铺满、不写死尺寸。
+  var frameMode = (params['frameless'] || params['dialog'] || '').toLowerCase();
+  if (frameMode === '1' || frameMode === 'true' || frameMode === 'dialog' ||
+      frameMode === 'center' || frameMode === 'transparent') {
+    document.documentElement.classList.add('uwv-frameless', 'uwv-frameless-dialog');
+  } else if (frameMode === 'fill' || frameMode === 'full' || frameMode === '2') {
+    document.documentElement.classList.add('uwv-frameless', 'uwv-frameless-fill');
+  }
+  // 覆盖层是否进入透明对话框模式由 Unity 从 URL 自己解析，两端用同一参数。
+  // 下面只在 shim ready 之后上报「对话框实际尺寸」，让插件按网页真实大小裁剪，
+  // 而不是在插件里写死。卡片选择器是 #card（登录页是 .login-card）。
+  if (document.documentElement.classList.contains('uwv-frameless-dialog')) {
+    var uwvDialogSize = { w: 0, h: 0, r: 0 };
+    var uwvSizeTimer = null;
+    var uwvSendSize = function () {
+      if (!window.UnityWebViewReady || !window.UnityWebView ||
+          !window.UnityWebView.postMessage) return false;
+      var card = document.getElementById('card');
+      if (!card) return false;
+      var rect = card.getBoundingClientRect();
+      if (rect.width < 2 || rect.height < 2) return false;
+      var radius = parseInt(window.getComputedStyle(card).borderTopLeftRadius, 10) || 0;
+      var w = Math.round(rect.width), h = Math.round(rect.height);
+      if (w === uwvDialogSize.w && h === uwvDialogSize.h &&
+          radius === uwvDialogSize.r) return true;
+      uwvDialogSize = { w: w, h: h, r: radius };
+      try {
+        window.UnityWebView.postMessage(JSON.stringify({
+          type: 'uwv_dialog_metrics', w: w, h: h, r: radius
+        }));
+      } catch (e) { /* 插件还没接好就等下一次 */ }
+      return true;
+    };
+    // shim 在 pageFinished 后才注入，init 阶段发不出去：轮询等 UnityWebViewReady。
+    var uwvWaitForBridge = function () {
+      if (!uwvSendSize()) { setTimeout(uwvWaitForBridge, 50); return; }
+      // 卡片高度会因「回调参数」展开、成功/失败状态切换而变化，
+      // ResizeObserver 把新尺寸继续上报。仅裁剪区跟随，窗口视口不动。
+      var card = document.getElementById('card');
+      if (card && window.ResizeObserver) {
+        new ResizeObserver(function () {
+          if (uwvSizeTimer) clearTimeout(uwvSizeTimer);
+          // 节流，避免状态切换动画期间连续上报导致裁剪区抖动。
+          uwvSizeTimer = setTimeout(uwvSendSize, 80);
+        }).observe(card);
+      }
+    };
+    if (document.readyState === 'complete') setTimeout(uwvWaitForBridge, 60);
+    else window.addEventListener('load', function () { setTimeout(uwvWaitForBridge, 60); });
+  }
 
   displayParams(params);
   document.getElementById('platText').textContent = params['plat'];
