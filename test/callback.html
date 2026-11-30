@@ -5,6 +5,20 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="theme-color" content="#f5f7fb">
 <title>正在回传</title>
+<script>
+/* frameless 必须在 <body> 解析前就生效：若等到 body 末尾脚本再加 class，
+   WebView2 会先画一帧 body 的白色渐变背景，表现为「正在回传有白底」，
+   直到回传成功的 DOM 变化触发重绘才透明。head 里提前同步设置，首帧即透明。 */
+(function () {
+  var q = new URLSearchParams(window.location.search);
+  var m = (q.get('frameless') || q.get('dialog') || '').toLowerCase();
+  if (m === '1' || m === 'true' || m === 'dialog' || m === 'center' || m === 'transparent') {
+    document.documentElement.classList.add('uwv-frameless', 'uwv-frameless-dialog');
+  } else if (m === 'fill' || m === 'full' || m === '2') {
+    document.documentElement.classList.add('uwv-frameless', 'uwv-frameless-fill');
+  }
+})();
+</script>
 <style>
 :root{
   --bg:#f5f7fb;--surface:#fff;--surface-2:#f8fafc;--surface-3:#eef2f9;
@@ -191,15 +205,8 @@ html.uwv-frameless-fill .card {
   //   frameless=fill   仅业务侧显式传入时生效：卡片铺满视口（不裁剪）；
   //   dialog=1 / dialog=fill 为等价别名。
   // 不带参数时什么都不做，页面与原来完全一致。
-  // 登录页跳转过来时会把原始参数串（含 frameless=1）原样带到本页，所以这里
-  // 只需按同一参数切 class，不做平台判断、不自动铺满、不写死尺寸。
-  var frameMode = (params['frameless'] || params['dialog'] || '').toLowerCase();
-  if (frameMode === '1' || frameMode === 'true' || frameMode === 'dialog' ||
-      frameMode === 'center' || frameMode === 'transparent') {
-    document.documentElement.classList.add('uwv-frameless', 'uwv-frameless-dialog');
-  } else if (frameMode === 'fill' || frameMode === 'full' || frameMode === '2') {
-    document.documentElement.classList.add('uwv-frameless', 'uwv-frameless-fill');
-  }
+  // class 已在 <head> 里按 URL 参数同步加好（首帧即透明，避免回传中出现白底），
+  // 这里不再重复设置；body 段只负责等 shim ready 后上报「对话框实际尺寸」。
   // 覆盖层是否进入透明对话框模式由 Unity 从 URL 自己解析，两端用同一参数。
   // 下面只在 shim ready 之后上报「对话框实际尺寸」，让插件按网页真实大小裁剪，
   // 而不是在插件里写死。卡片选择器是 #card（登录页是 .login-card）。
