@@ -431,6 +431,19 @@ html.uwv-frameless-fill .card {
   function closeWindow() {
     if (closeTimer) clearTimeout(closeTimer);
     if (countdownTimer) clearInterval(countdownTimer);
+    // 先通知宿主 WebWnd 关掉自己（WebView2 里 window.close() 关不掉宿主窗口，
+    // 原生也不发 closed 事件，必须走插件的 JS 桥内部协议）。
+    // 无论是否内嵌 WebView 都先尝试；非内嵌时没有桥，走下面的浏览器兜底。
+    var closeSent = false;
+    try {
+      if (window.UnityWebView && typeof window.UnityWebView.postMessage === 'function') {
+        window.UnityWebView.postMessage(JSON.stringify({ type: 'uwv_close' }));
+        closeSent = true;
+      }
+    } catch (e) {}
+    // 已通知宿主时不再自己跳 about:blank —— 宿主会销毁 WebView；
+    // 自己跳会让页面先消失、宿主可能来不及收到消息。
+    if (closeSent) return;
     try { window.location.href = 'about:blank'; } catch (e) {}
     try { window.close(); } catch (e) {}
     setTimeout(function () {
