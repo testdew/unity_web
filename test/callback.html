@@ -185,7 +185,15 @@ body{
   }
 
   // ---------- 三通道回传 ----------
-  notifyAll(params);
+  // delay=<秒>：有该参数时延迟回传，让页面停留久一点便于查看（如 delay=0.5）；无则立即回传
+  var delaySec = parseFloat(params['delay'] || '0');
+  if (!isFinite(delaySec) || delaySec < 0) delaySec = 0;
+  if (delaySec > 0) {
+    setStatus('', '准备回传…', delaySec + ' 秒后开始回传。', '');
+    setTimeout(function () { notifyAll(params); }, delaySec * 1000);
+  } else {
+    notifyAll(params);
+  }
 
   function notifyAll(data) {
     // 通道 0：内嵌 WebView 桥（Unity WebWnd / iframe / Android / iOS / Desktop）
